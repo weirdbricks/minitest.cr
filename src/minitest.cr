@@ -1,4 +1,5 @@
 require "option_parser"
+require "wait_group"
 require "./result"
 require "./reporter"
 require "./runnable"
@@ -10,7 +11,10 @@ module Minitest
     property? chaos : Bool
     property? verbose : Bool
     property? fail_fast : Bool
-    property fibers : Int32
+    # Worker fibers (--parallel). The fork keeps 1 as the default: upstream made
+    # parallel the default, which silently interleaves suites that touch global
+    # state. OS threads are a separate knob (CRYSTAL_WORKERS, see Minitest.run).
+    property workers : Int32
     getter pattern : String | Regex | Nil
     getter seed : UInt32
     property? junit : String?
@@ -27,7 +31,7 @@ module Minitest
       @chaos = false
       @verbose = false
       @fail_fast = false
-      @fibers = 1
+      @workers = 1
       @line = nil
       @location = nil
       @tags = [] of String
@@ -113,10 +117,8 @@ module Minitest
         io << " --chaos"
       end
 
-      if fibers = @fibers
-        io << " --parallel "
-        fibers.to_s(io)
-      end
+      io << " --parallel "
+      @workers.to_s(io)
 
       if pattern = @pattern
         io << " --name "
@@ -196,8 +198,8 @@ module Minitest
         options.color = false
       end
 
-      opts.on("-p FIBERS", "--parallel FIBERS", "Parallelize runs.") do |fibers|
-        options.fibers = fibers.to_i
+      opts.on("-p COUNT", "--parallel COUNT", "Number of parallel worker fibers (default 1; OS threads come from CRYSTAL_WORKERS).") do |workers|
+        options.workers = workers.to_i.clamp(1..)
       end
 
       opts.on("-c", "--chaos", "Shuffle all tests from all test suites.") do
@@ -259,44 +261,35 @@ module Minitest
 
     Colorize.enabled = options.color?
 
-    # makes sure that reporter is initialized before spawning worker fibers:
+    # makes sure that reporter is initialized before spawning workers:
     raise "BUG: no minitest reporter" unless self.reporter
 
     batches = build_batches
     start_hooks(batches)
     reset_stop
 
-    channel = Channel(Array(Runnable::Data) | Runnable::Data).new(options.fibers * 4)
-    completed = Channel(Nil).new
+    channel = Channel(Array(Runnable::Data) | Runnable::Data).new(options.workers * 4)
+    wg = WaitGroup.new
 
+    # The worker fibers run on the default execution context, resized to the
+    # CRYSTAL_WORKERS thread count (default_workers_count), not to --parallel:
+    # a suite can run many worker fibers on one thread (upstream resizes to
+    # --parallel, which forces one thread per worker fiber).
     {% if Fiber.has_constant?(:ExecutionContext) %}
-      workers_count = Fiber::ExecutionContext.default_workers_count
-
-        {% if Fiber::ExecutionContext.has_constant?(:Parallel) %}
-          if (execution_context = Fiber::ExecutionContext.current).responds_to?(:resize)
-            execution_context.resize(workers_count)
-          else
-            execution_context = Fiber::ExecutionContext::Parallel.new("MINITEST", workers_count)
-          end
-        {% else %}
-          execution_context = Fiber::ExecutionContext::MultiThreaded.new("MINITEST", workers_count)
-        {% end %}
+      threads = Fiber::ExecutionContext.default_workers_count
+      if threads > 1
+        Fiber::ExecutionContext.default.resize(threads)
+      end
     {% end %}
 
-    options.fibers.times do |i|
-      {% if Fiber.has_constant?(:ExecutionContext) %}
-        execution_context.spawn(name: "minitest:worker-#{i}") do
-          worker_loop(channel, completed)
-        end
-      {% else %}
-        spawn(name: "minitest:worker-#{i}") do
-          worker_loop(channel, completed)
-        end
-      {% end %}
+    options.workers.times do |i|
+      wg.spawn(name: "minitest:worker-#{i}") do
+        worker_loop(channel)
+      end
     end
     reporter.start
     send_batches(batches, channel)
-    options.fibers.times { completed.receive }
+    wg.wait
 
     finish_hooks
     reporter.report
@@ -387,7 +380,7 @@ module Minitest
     end
   end
 
-  private def self.worker_loop(channel, completed) : Nil
+  private def self.worker_loop(channel) : Nil
     while value = channel.receive?
       case value
       in Array
@@ -402,7 +395,6 @@ module Minitest
         suite.new(reporter).run_one(name, proc)
       end
     end
-    completed.send(nil)
   end
 
   # One batch per suite (chaos: one test per batch), shuffled with the seed before

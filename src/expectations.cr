@@ -172,6 +172,10 @@ module Minitest
   end
 end
 
+# The fork keeps `value.must_equal(...)` working on every object, as before
+# upstream dropped it (upstream wants `expect(value).must_equal(...)`; the
+# consumers have thousands of must_* calls). Build with -Dmt_no_expectations to
+# leave Object alone.
 {% if !flag?(:mt_no_expectations) %}
   class Object
     include Minitest::Expectations

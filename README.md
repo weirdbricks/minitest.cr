@@ -3,6 +3,22 @@
 Unit tests and assertions for the Crystal programming language, using the
 fantastic [minitest](https://github.com/seattlerb/minitest) as reference.
 
+The minitest rationale brings a number of benefits over stdlib `spec`:
+
+- Test suites (and `describe` blocks) are simple classes. Build a test suite
+  hierarchy, add methods and include modules without polluting the global
+  namespace, and don't impact other test suites.
+- One module per suite, not everything in a single module (faster codegen).
+- Simple assertions and `expect` expectations.
+
+Increase the trust in your program's correctness:
+
+- Test suites run **concurrently** to each others with `--parallel N` (this
+  fork keeps one worker by default; see below).
+- Tests run in **random** order by default — use seed for reproducible runs.
+- **Chaos mode** to flatten tests and randomize everything (full random, full
+  concurrent, full parallel).
+
 ## Getting Started
 
 Given that you'd like to test the following class:
@@ -60,23 +76,25 @@ describe Meme do
 
   describe "when asked about cheeseburgers" do
     it "must respond positively" do
-      meme.i_can_has_cheezburger?.must_equal("OHAI!")
+      expect(meme.i_can_has_cheezburger?).must_equal("OHAI!")
     end
   end
 
   describe "when asked about blending possibilities" do
     it "won't say no" do
-      meme.will_it_blend?.wont_match(/^no/i)
+      expect(meme.will_it_blend?).wont_match(/^no/i)
     end
   end
 end
 ```
 
-You may use assertions in your specs (they'll work the same) or you may prefer the `expect` syntax:
+You may use assertions in your specs (they're the same). Unlike upstream, this
+fork still adds the expectations to every object, so the short form works too
+(build with `-Dmt_no_expectations` to leave `Object` alone):
 
 ```crystal
-expect(meme.i_can_haz_cheezeburger?).must_equal("OHAI!")
-expect(meme.will_it_blend?).wont_match(/^no/i)
+meme.i_can_haz_cheezeburger?.must_equal("OHAI!")
+meme.will_it_blend?.wont_match(/^no/i)
 ```
 
 ### Run Tests
@@ -156,6 +174,11 @@ in order, after the parent describe's.
 also checks the exception's message.
 
 #### Concurrency scopes for `--parallel`
+
+The fork runs one worker fiber unless `--parallel N` says otherwise (upstream
+defaults to one per CPU). Worker fibers share the default execution context,
+sized by `CRYSTAL_WORKERS` (OS threads) independently of `--parallel`, so a suite
+can run many worker fibers on one thread.
 
 Under `--parallel N`, a describe whose tests touch process-wide state declares it:
 

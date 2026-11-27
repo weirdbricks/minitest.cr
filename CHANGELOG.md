@@ -1,5 +1,16 @@
 # CHANGELOG
 
+## v1.8.1 (weirdbricks fork)
+
+Merged upstream main (8 commits: WaitGroup workers, simpler execution-context
+setup, test fixes, README). Two upstream changes are overridden in the fork:
+- `--parallel` still defaults to 1 worker (upstream: one per CPU).
+- `Object` still includes the `must_*`/`wont_*` expectations unless built with
+  `-Dmt_no_expectations` (upstream dropped it for `expect(...)`).
+
+The option is now `Options#workers` (was `#fibers`). Worker fibers run on the
+default execution context resized to `CRYSTAL_WORKERS`, not to `--parallel`.
+
 ## v1.8.0 (weirdbricks fork)
 
 Breaking:
