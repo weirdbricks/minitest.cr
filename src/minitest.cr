@@ -20,6 +20,8 @@ module Minitest
     property location : Runnable::Location?
     # Tags the run requires (positive) or forbids (~negative); repeatable.
     getter tags : Array(String)
+    # Report tests running longer than this many seconds (0: off).
+    property stall_seconds : Int32 = ENV["MINITEST_STALL_SECONDS"]?.try(&.to_i?) || 0
 
     def initialize
       @chaos = false
@@ -227,6 +229,14 @@ module Minitest
         options.location = {file, line, line}
       end
 
+      opts.on("--stall-seconds N", "Report a test still running after N seconds (default: MINITEST_STALL_SECONDS, 0 = off).") do |seconds|
+        unless number = seconds.to_i?
+          STDERR.puts "minitest: --stall-seconds expects a number, got #{seconds.inspect}"
+          exit(2)
+        end
+        options.stall_seconds = number
+      end
+
       opts.on("-t TAG", "--tag TAG", "Only run tests with TAG; prefix ~ to exclude. Repeatable.") do |tag|
         options.tags = tag
       end
@@ -335,11 +345,20 @@ module Minitest
     @@hook_mutex.synchronize do
       @@suite_pending = pending
       @@suite_started = Set(Test.class).new
+      @@suite_locks = Hash(Test.class, Mutex).new
     end
   end
 
-  def self.hook_first?(suite : Test.class) : Bool
-    @@hook_mutex.synchronize { @@suite_started.add?(suite) }
+  @@suite_locks = Hash(Test.class, Mutex).new
+
+  # Runs the block (the suite's before_all) once, with the first test of the
+  # suite. Every other test of the suite waits until it has finished, which
+  # matters when its tests run on several fibers (--chaos).
+  def self.run_before_all(suite : Test.class, &) : Nil
+    lock = @@hook_mutex.synchronize { @@suite_locks[suite] ||= Mutex.new }
+    lock.synchronize do
+      yield if @@hook_mutex.synchronize { @@suite_started.add?(suite) }
+    end
   end
 
   def self.hook_last?(suite : Test.class) : Bool
@@ -354,7 +373,9 @@ module Minitest
   # or a hook that started a server leaves it behind.
   def self.finish_hooks : Nil
     leftovers = @@hook_mutex.synchronize do
-      pending = @@suite_pending.select { |_suite, remaining| remaining > 0 }
+      # Only suites whose before_all ran: one cut short before its first test
+      # never set anything up.
+      pending = @@suite_pending.select { |suite, remaining| remaining > 0 && @@suite_started.includes?(suite) }
       pending.each_key { |suite| @@suite_pending[suite] = 0 }
       pending.keys
     end
@@ -386,7 +407,16 @@ module Minitest
 
   # One batch per suite (chaos: one test per batch), shuffled with the seed before
   # any worker starts, so the lifecycle hooks know how many tests each suite runs.
+  #
+  # Exclusive batches go first (in their shuffled order): run back to back on a
+  # process with nothing else in flight, none of them has to wait for parallel
+  # tests to drain, which each one did when they were scattered through the run.
   private def self.build_batches : Array(Array(Runnable::Data))
+    exclusive, rest = shuffled_batches.partition(&.first[0].minitest_exclusive?)
+    exclusive + rest
+  end
+
+  private def self.shuffled_batches : Array(Array(Runnable::Data))
     random = Random::PCG32.new(options.seed.to_u64)
 
     if options.chaos?

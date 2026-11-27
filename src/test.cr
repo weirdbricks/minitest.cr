@@ -1,4 +1,5 @@
 require "./assertions"
+require "./scheduling"
 
 module Minitest
   module LifecycleHooks
@@ -36,12 +37,27 @@ module Minitest
     include LifecycleHooks
     include Assertions
 
+    # Runs one test inside its concurrency scope (Minitest::Gate), tracked by the
+    # stall watchdog, and records its time (Minitest::Timings) once the scope's
+    # locks are held. Override `run_test` instead to wrap what runs inside the
+    # scope; override this to wrap the wait for it as well.
     def run_one(name : String, proc : Test ->) : Nil
       return unless should_run?(name)
 
+      test = "#{self.class.name}##{name}"
+      Watchdog.track(test) do
+        Gate.run(test, self.class.minitest_exclusive?, self.class.minitest_serial?) do |scope|
+          started = Time.instant
+          run_test(name, proc)
+          Timings.record(test, scope, Time.instant - started)
+        end
+      end
+    end
+
+    def run_test(name : String, proc : Test ->) : Nil
       result = Result.new(self.class.name, name)
 
-      capture_exception(result) { __minitest_before_all } if Minitest.hook_first?(self.class)
+      Minitest.run_before_all(self.class) { capture_exception(result) { __minitest_before_all } }
 
       result.time = Time.measure do
         capture_exception(result) do

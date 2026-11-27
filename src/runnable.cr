@@ -17,10 +17,32 @@ module Minitest
 
     alias Data = {Test.class, String, Proc(Test, Nil), Location}
 
+    # Concurrency scope and shard grouping (see Minitest::Gate and Minitest::Slice).
+    # The serial!/exclusive!/shard_together! macros override these per describe,
+    # and nested describes inherit them as subclasses.
+    def self.minitest_serial? : Bool
+      false
+    end
+
+    def self.minitest_exclusive? : Bool
+      false
+    end
+
+    def self.minitest_shard_group : String?
+      nil
+    end
+
+    # Whether this process's slice (if any) owns the test.
+    def self.minitest_sliced_in?(name : String) : Bool
+      return true unless slice = Minitest.slice
+      slice.runs?("#{self.name}##{name}", minitest_shard_group)
+    end
+
     # Builds, at compile time, an Array with the test class, the test method name,
     # a proc to call that method and the declaration's location. Tests filtered out
-    # by --name, --line, --location or --tag never enter the Array, so the summary
-    # and the lifecycle hook counts describe what this run actually covers.
+    # by --name, --line, --location, --tag or another shard's slice never enter the
+    # Array, so the summary and the lifecycle hook counts describe what this run
+    # actually covers.
     def self.collect_tests : Array(Runnable::Data)
       tests = [] of Runnable::Data
 
@@ -33,7 +55,8 @@ module Minitest
           %location = {% if has_location %} {{ @type }}.__minitest_src_{{ name }} {% else %} EMPTY_LOCATION {% end %}
           %tags = {% if has_tags %} {{ @type }}.__minitest_tags_{{ name }} {% else %} Set(String).new {% end %}
 
-          if Minitest.options.selects?({{ @type }}.name, {{ name.stringify }}, %location, %tags)
+          if Minitest.options.selects?({{ @type }}.name, {{ name.stringify }}, %location, %tags) &&
+             minitest_sliced_in?({{ name.stringify }})
             %proc = ->(test : Test) {
               test.as({{ @type }}).{{ name }}
               nil

@@ -20,9 +20,12 @@ module Minitest
       {% end %}
     end
 
+    # Several before (or after) blocks in one describe all run, in declaration
+    # order (after: reverse order), after the parent describe's: a second block
+    # chains onto the first with previous_def instead of replacing it.
     macro before(&block)
       def setup
-        super()
+        {% if @type.methods.any? { |m| m.name == "setup" } %} previous_def {% else %} super() {% end %}
         {{ yield }}
       end
     end
@@ -30,7 +33,50 @@ module Minitest
     macro after(&block)
       def teardown
         {{ yield }}
-        super()
+        {% if @type.methods.any? { |m| m.name == "teardown" } %} previous_def {% else %} super() {% end %}
+      end
+    end
+
+    # crystal spec's names for before/after.
+    macro before_each(&block)
+      def setup
+        {% if @type.methods.any? { |m| m.name == "setup" } %} previous_def {% else %} super() {% end %}
+        {{ yield }}
+      end
+    end
+
+    macro after_each(&block)
+      def teardown
+        {{ yield }}
+        {% if @type.methods.any? { |m| m.name == "teardown" } %} previous_def {% else %} super() {% end %}
+      end
+    end
+
+    # The describe's tests (and its nested describes') run one at a time, holding
+    # Minitest::Gate::STATE_MUTEX; parallel tests keep running beside them.
+    macro serial!
+      def self.minitest_serial? : Bool
+        true
+      end
+    end
+
+    # The describe's tests run with the whole process quiesced (implies serial!).
+    # Exclusive suites are scheduled first.
+    macro exclusive!
+      def self.minitest_serial? : Bool
+        true
+      end
+
+      def self.minitest_exclusive? : Bool
+        true
+      end
+    end
+
+    # Slicing (Minitest::Slice) keeps every test of the describe on one shard: for
+    # describes whose tests share one expensive memoized fixture.
+    macro shard_together!
+      def self.minitest_shard_group : String?
+        name
       end
     end
 
@@ -68,8 +114,16 @@ module Minitest
     # The declaration's file, line and closing `end` are recorded with the test so
     # --line and --location can select it; tags are matched by --tag at collection
     # time. Tests declared as plain `def test_*` have neither.
-    macro it(name = "anonymous", tags = nil, file = __FILE__, line = __LINE__, end_line = __END_LINE__, &block)
+    #
+    # The name becomes the method name, so an unnamed `it` or two names that
+    # sanitize to the same method would silently replace a sibling test: both
+    # are compile errors.
+    macro it(name = nil, tags = nil, file = __FILE__, line = __LINE__, end_line = __END_LINE__, &block)
+      {% raise "every `it` needs a name (an unnamed test would silently replace its unnamed siblings)" if name.is_a?(NilLiteral) %}
       {% method = "test_" + name.strip.gsub(/[^\p{L}\p{N}]+/, "_") %}
+      {% if @type.methods.any? { |m| m.name.stringify == method } %}
+        {% raise "duplicate test name in #{@type}: #{method.id} (a second `it` with this name would silently replace the first)" %}
+      {% end %}
       def {{ method.id }}
         {{ yield }}
       end

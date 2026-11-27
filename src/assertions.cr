@@ -294,6 +294,18 @@ module Minitest
       raise Assertion.new(message, __minitest_file: file, __minitest_line: line)
     end
 
+    # assert_raises that also checks the message: a String must be included in
+    # it, a Regex must match it (crystal spec's expect_raises(klass, message)).
+    def assert_raises_message(klass : T.class, expected : String | Regex, file = __FILE__, line = __LINE__, &) : T forall T
+      ex = assert_raises(klass, file, line) { yield }
+      text = ex.message || ""
+      case expected
+      in Regex  then assert_match(expected, text, nil, file, line)
+      in String then assert_includes(text, expected, nil, file, line)
+      end
+      ex
+    end
+
     def assert_silent(file = __FILE__, line = __LINE__, &) : Bool
       assert_output("", "", file, line) do
         yield

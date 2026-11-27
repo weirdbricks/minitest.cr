@@ -1,5 +1,30 @@
 # CHANGELOG
 
+## v1.8.0 (weirdbricks fork)
+
+Breaking:
+- An unnamed `it`, or two `it`s whose names map to the same method, is a compile
+  error (each silently replaced a sibling test before).
+- Several `before`/`after` blocks in one describe now all run (the last one used
+  to replace the others).
+
+Features:
+- Concurrency scopes for `--parallel`: `serial!` and `exclusive!` per describe
+  (`Minitest::Gate`); exclusive suites are scheduled first.
+- Per-test sharding of one binary over processes: `MINITEST_SLICE_MAP` /
+  `MINITEST_SLICE_INDEX` / `MINITEST_SLICE_COUNT`, plus `shard_together!`.
+  Slicing happens at collection time, like `--name`.
+- `MINITEST_TIMINGS` per-test timing records; `--stall-seconds` /
+  `MINITEST_STALL_SECONDS` stall reports.
+- `before_each` / `after_each`, and `assert_raises_message`.
+- `Test#run_test`: override it to wrap a test inside its scope.
+
+Fixes:
+- `before_all` ran concurrently with the suite's other tests under `--chaos`;
+  they now wait for it.
+- After a `--fail-fast` stop, `after_all` ran for suites whose `before_all` never
+  had.
+
 ## v1.7.0 (weirdbricks fork)
 
 Features:

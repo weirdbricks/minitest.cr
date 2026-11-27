@@ -147,6 +147,51 @@ describe Meme do
 end
 ```
 
+Every `it` needs a name, and two names that turn into the same method are a
+compile error (either would otherwise silently replace a sibling test). Several
+`before`/`after` (or `before_each`/`after_each`) blocks in one describe all run,
+in order, after the parent describe's.
+
+`assert_raises_message(Klass, "substring")` or `assert_raises_message(Klass, /regex/)`
+also checks the exception's message.
+
+#### Concurrency scopes for `--parallel`
+
+Under `--parallel N`, a describe whose tests touch process-wide state declares it:
+
+```crystal
+describe "reading HOME" do
+  serial!     # one serial test at a time; parallel tests keep running
+end
+
+describe "a fake PATH" do
+  exclusive!  # runs with nothing else in flight
+end
+```
+
+Nested describes inherit the scope. Serial tests hold the reentrant
+`Minitest::Gate::STATE_MUTEX`, which helpers that swap global state can take too.
+Exclusive suites are scheduled before everything else, so they run back to back
+instead of each waiting for the parallel tests in flight to drain.
+
+#### Sharding, timings and stall reports
+
+One built test binary can be split over several processes per test:
+
+```
+$ MINITEST_SLICE_MAP=map.tsv MINITEST_SLICE_INDEX=0 MINITEST_SLICE_COUNT=4 ./test_binary
+```
+
+The map lists `Class#test_name<TAB>shard` rows (from your own balancer); a test it
+does not list is hashed onto exactly one shard. `shard_together!` keeps a whole
+describe on one shard, for tests sharing one expensive memoized fixture. Tests
+another shard owns are not collected, so they do not show in the summary.
+
+`MINITEST_TIMINGS=file` appends `seconds<TAB>serial|parallel<TAB>Class#test<TAB>run id`
+per test (the wait for a scope's lock is not counted; `MINITEST_RUN_ID` sets the
+run id). `--stall-seconds N` (or `MINITEST_STALL_SECONDS`) names every test still
+running after N seconds on STDERR, with the scope locks' holders.
+
 When using Minitest::Spec with assertions or the `expect` syntax, you can avoid to taint Object with all the `#must_` and `#wont_` expectations:
 
 ```
