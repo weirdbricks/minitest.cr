@@ -200,6 +200,46 @@ module Minitest
     end
   end
 
+  # MINITEST_WEIGHTS=<file> of "<seconds>\t<Class#test>" rows (the format
+  # MINITEST_TIMINGS-derived weight baselines use; extra columns are ignored)
+  # orders the batches heaviest first. A batch weighs the sum of its tests; a
+  # test the file does not know weighs the mean of the known ones, so a new slow
+  # test is neither dropped to the back nor pushed to the front.
+  module Weights
+    def self.load(path : String) : Hash(String, Float64)
+      weights = {} of String => Float64
+      File.each_line(path) do |line|
+        next if line.starts_with?('#')
+        seconds, _, name = line.rstrip.partition('\t')
+        name = name.partition('\t')[0]
+        next if name.empty?
+        if value = seconds.to_f?
+          weights[name] = value
+        end
+      end
+      weights
+    end
+
+    def self.from_env : Hash(String, Float64)?
+      return nil unless path = ENV["MINITEST_WEIGHTS"]?.presence
+      load(path)
+    rescue ex : File::Error
+      STDERR.puts "minitest: ignoring unusable weights (#{path}): #{ex.message}"
+      nil
+    end
+
+    def self.heaviest_first(batches : Array(Array(Runnable::Data)),
+                            weights : Hash(String, Float64)? = from_env) : Array(Array(Runnable::Data))
+      return batches if weights.nil? || weights.empty?
+      unknown = weights.sum(&.[1]) / weights.size
+      keyed = batches.map_with_index do |batch, index|
+        weight = batch.sum { |(suite, name, _proc, _location)| weights["#{suite.name}##{name}"]? || unknown }
+        {-weight, index, batch}
+      end
+      keyed.sort_by! { |(weight, index, _batch)| {weight, index} }.map(&.[2])
+    end
+  end
+
   # Per-test slicing for sharding one suite binary over several processes.
   # MINITEST_SLICE_MAP names a file of "<Class#test_name>\t<shard index>" rows
   # (e.g. from a balancer over measured timings); MINITEST_SLICE_INDEX and

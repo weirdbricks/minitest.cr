@@ -1,5 +1,14 @@
 # CHANGELOG
 
+## v1.8.2 (weirdbricks fork)
+
+`MINITEST_WEIGHTS=<file>` (`seconds<TAB>Class#test` rows, the shape a
+`MINITEST_TIMINGS`-derived baseline has) orders the batches heaviest first after
+the exclusive ones. Equal weights keep the seeded shuffle; tests inside a batch
+stay shuffled; a test the file does not list weighs the mean of the listed ones.
+Without the variable the order is unchanged. On a CPU-bound 6-shard suite this
+removed a ~10s idle tail where one late long describe ran alone.
+
 ## v1.8.1 (weirdbricks fork)
 
 Merged upstream main (8 commits: WaitGroup workers, simpler execution-context

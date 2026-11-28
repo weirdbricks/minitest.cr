@@ -212,7 +212,10 @@ another shard owns are not collected, so they do not show in the summary.
 
 `MINITEST_TIMINGS=file` appends `seconds<TAB>serial|parallel<TAB>Class#test<TAB>run id`
 per test (the wait for a scope's lock is not counted; `MINITEST_RUN_ID` sets the
-run id). `--stall-seconds N` (or `MINITEST_STALL_SECONDS`) names every test still
+run id). `MINITEST_WEIGHTS=file` reads `seconds<TAB>Class#test` rows back
+(extra columns ignored) and starts the heaviest describes first, so a long one is
+not picked up last and left running alone; unlisted tests weigh the mean.
+`--stall-seconds N` (or `MINITEST_STALL_SECONDS`) names every test still
 running after N seconds on STDERR, with the scope locks' holders.
 
 When using Minitest::Spec with assertions or the `expect` syntax, you can avoid to taint Object with all the `#must_` and `#wont_` expectations:

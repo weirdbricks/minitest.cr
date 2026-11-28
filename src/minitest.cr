@@ -403,9 +403,14 @@ module Minitest
   # Exclusive batches go first (in their shuffled order): run back to back on a
   # process with nothing else in flight, none of them has to wait for parallel
   # tests to drain, which each one did when they were scattered through the run.
+  #
+  # With MINITEST_WEIGHTS (see Minitest::Weights) the other batches then go
+  # heaviest first: a long batch that a worker picks up last otherwise finishes
+  # alone while the other workers sit idle. Batches of equal weight keep their
+  # shuffled order, and the tests inside a batch stay shuffled.
   private def self.build_batches : Array(Array(Runnable::Data))
     exclusive, rest = shuffled_batches.partition(&.first[0].minitest_exclusive?)
-    exclusive + rest
+    exclusive + Weights.heaviest_first(rest)
   end
 
   private def self.shuffled_batches : Array(Array(Runnable::Data))

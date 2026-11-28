@@ -206,6 +206,18 @@ class SchedulingRunTest < Minitest::Test
     File.delete(timings) if timings && File.exists?(timings)
   end
 
+  def test_orders_batches_heaviest_first_with_weights
+    weights = File.tempname("weights", ".tsv")
+    File.write(weights, "# seconds\ttest\n9.5\tTogether#test_t1\t0\n0.01\tPlain#test_p1\n0.01\tPlain#test_p2\n")
+    5.times do |seed|
+      marks, _ = run_binary({"SEED" => seed.to_s, "MINITEST_WEIGHTS" => weights})
+      assert_equal "x1", marks.first?, "seed #{seed}: #{marks}"
+      assert_equal %w[t1 t2 t3], marks[1, 3].sort, "seed #{seed}: #{marks}"
+    end
+  ensure
+    File.delete(weights) if weights && File.exists?(weights)
+  end
+
   def test_runs_exclusive_suites_first
     5.times do |seed|
       marks, _ = run_binary({"SEED" => seed.to_s})
